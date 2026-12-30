@@ -1,12 +1,11 @@
 import os
-from pathlib import Path
 
 from flask import Flask, jsonify, request
 from postgrest import APIError
 from supabase import Client, create_client
 from dotenv import load_dotenv
 
-load_dotenv(Path(__file__).resolve().with_name(".env"))
+load_dotenv()
 
 app = Flask(__name__)
 
@@ -28,29 +27,13 @@ def add_cors_headers(response):
     return response
 
 
-@app.before_request
-def handle_cors_preflight():
-    # Flask otherwise supplies an automatic OPTIONS response for each route.
-    if request.method == "OPTIONS":
-        return ("", 204)
+@app.route("/api/<path:_path>", methods=["OPTIONS"])
+def cors_preflight(_path):
+    return ("", 204)
 
 
 def api_error(message, status):
     return jsonify({"error": message}), status
-
-
-def response_data(response):
-    """Read rows from either dict-style or object-style Supabase responses."""
-    if isinstance(response, dict):
-        return response.get("data", response)
-    return getattr(response, "data", None)
-
-
-def response_count(response):
-    """Read the exact count from either supported response shape."""
-    if isinstance(response, dict):
-        return response.get("count")
-    return getattr(response, "count", None)
 
 
 def database_error(error):
@@ -73,7 +56,7 @@ def index():
 def list_events():
     try:
         response = supabase.table("events").select("*").execute()
-        return jsonify(response_data(response)), 200
+        return jsonify(response), 200
     except APIError as error:
         return database_error(error)
 
@@ -85,13 +68,12 @@ def get_event(event_id):
             supabase.table("events")
             .select("*")
             .eq("id", event_id)
-            .limit(1)
+            .maybe_single()
             .execute()
         )
-        rows = response_data(response) or []
-        if not rows:
+        if not response.data:
             return api_error("Event not found.", 404)
-        return jsonify(rows[0]), 200
+        return jsonify(response.data), 200
     except APIError as error:
         return database_error(error)
 
@@ -112,13 +94,12 @@ def create_registration():
             supabase.table("events")
             .select("id,capacity")
             .eq("id", event_id)
-            .limit(1)
+            .maybe_single()
             .execute()
         )
-        event_rows = response_data(event_response) or []
-        if not event_rows:
+        event = event_response.data
+        if not event:
             return api_error("Event not found.", 404)
-        event = event_rows[0]
         existing = (
             supabase.table("registrations")
             .select("id")
@@ -127,7 +108,7 @@ def create_registration():
             .limit(1)
             .execute()
         )
-        if response_data(existing):
+        if existing.data:
             return api_error("User is already registered for this event.", 409)
 
         count_response = (
@@ -137,7 +118,7 @@ def create_registration():
             .execute()
         )
         capacity = event.get("capacity")
-        if capacity is not None and (response_count(count_response) or 0) >= capacity:
+        if capacity is not None and (count_response.count or 0) >= capacity:
             return api_error("Event is full.", 409)
 
         inserted = (
@@ -145,10 +126,7 @@ def create_registration():
             .insert({"user_id": user_id, "event_id": event_id})
             .execute()
         )
-        inserted_rows = response_data(inserted) or []
-        if not inserted_rows:
-            return api_error("Registration was not returned by the database.", 500)
-        return jsonify(inserted_rows[0]), 201
+        return jsonify(inserted.data[0]), 201
     except APIError as error:
         # A unique constraint, if present in the database, may catch a race
         # between the duplicate check and insert.
@@ -169,7 +147,7 @@ def my_registrations():
             .eq("user_id", user_id)
             .execute()
         )
-        return jsonify(response_data(response)), 200
+        return jsonify(response.data), 200
     except APIError as error:
         return database_error(error)
 
@@ -184,13 +162,12 @@ def event_registrations(event_id):
             supabase.table("events")
             .select("id,organizer_id")
             .eq("id", event_id)
-            .limit(1)
+            .maybe_single()
             .execute()
         )
-        event_rows = response_data(event_response) or []
-        if not event_rows:
+        event = event_response.data
+        if not event:
             return api_error("Event not found.", 404)
-        event = event_rows[0]
         if event.get("organizer_id") != organizer_id:
             return api_error("Only the event organizer can view its registrations.", 403)
 
@@ -200,14 +177,10 @@ def event_registrations(event_id):
             .eq("event_id", event_id)
             .execute()
         )
-        return jsonify(response_data(response)), 200
+        return jsonify(response.data), 200
     except APIError as error:
         return database_error(error)
 
-
+ 
 if __name__ == "__main__":
-    app.run(
-        host="0.0.0.0",
-        port=int(os.environ.get("PORT", "5000")),
-        debug=os.environ.get("FLASK_DEBUG") == "1",
-    )
+    app.run(debug=True)
