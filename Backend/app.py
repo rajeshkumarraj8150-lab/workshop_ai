@@ -36,6 +36,20 @@ def api_error(message, status):
     return jsonify({"error": message}), status
 
 
+def response_data(response):
+    """Return Supabase response data across SDK response shapes."""
+    if isinstance(response, dict):
+        return response.get("data")
+    return response.data
+
+
+def response_count(response):
+    """Return an optional count across SDK response shapes."""
+    if isinstance(response, dict):
+        return response.get("count")
+    return getattr(response, "count", None)
+
+
 def database_error(error):
     app.logger.exception("Supabase request failed: %s", error)
     return api_error("Database request failed.", 500)
@@ -56,7 +70,7 @@ def index():
 def list_events():
     try:
         response = supabase.table("events").select("*").execute()
-        return jsonify(response), 200
+        return jsonify(response_data(response)), 200
     except APIError as error:
         return database_error(error)
 
@@ -71,9 +85,10 @@ def get_event(event_id):
             .maybe_single()
             .execute()
         )
-        if not response.data:
+        event = response_data(response)
+        if not event:
             return api_error("Event not found.", 404)
-        return jsonify(response.data), 200
+        return jsonify(event), 200
     except APIError as error:
         return database_error(error)
 
@@ -97,7 +112,7 @@ def create_registration():
             .maybe_single()
             .execute()
         )
-        event = event_response.data
+        event = response_data(event_response)
         if not event:
             return api_error("Event not found.", 404)
         existing = (
@@ -108,7 +123,7 @@ def create_registration():
             .limit(1)
             .execute()
         )
-        if existing.data:
+        if response_data(existing):
             return api_error("User is already registered for this event.", 409)
 
         count_response = (
@@ -118,7 +133,7 @@ def create_registration():
             .execute()
         )
         capacity = event.get("capacity")
-        if capacity is not None and (count_response.count or 0) >= capacity:
+        if capacity is not None and (response_count(count_response) or 0) >= capacity:
             return api_error("Event is full.", 409)
 
         inserted = (
@@ -126,7 +141,8 @@ def create_registration():
             .insert({"user_id": user_id, "event_id": event_id})
             .execute()
         )
-        return jsonify(inserted.data[0]), 201
+        inserted_data = response_data(inserted) or []
+        return jsonify(inserted_data[0]), 201
     except APIError as error:
         # A unique constraint, if present in the database, may catch a race
         # between the duplicate check and insert.
@@ -147,7 +163,7 @@ def my_registrations():
             .eq("user_id", user_id)
             .execute()
         )
-        return jsonify(response.data), 200
+        return jsonify(response_data(response)), 200
     except APIError as error:
         return database_error(error)
 
@@ -165,7 +181,7 @@ def event_registrations(event_id):
             .maybe_single()
             .execute()
         )
-        event = event_response.data
+        event = response_data(event_response)
         if not event:
             return api_error("Event not found.", 404)
         if event.get("organizer_id") != organizer_id:
@@ -177,7 +193,7 @@ def event_registrations(event_id):
             .eq("event_id", event_id)
             .execute()
         )
-        return jsonify(response.data), 200
+        return jsonify(response_data(response)), 200
     except APIError as error:
         return database_error(error)
 
