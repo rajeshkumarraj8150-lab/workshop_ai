@@ -14,3 +14,7 @@ venv/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
+
+# Local server logs
+**/server.log
+**/server-error.log
