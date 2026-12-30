@@ -1,11 +1,14 @@
 import os
+from pathlib import Path
 
 from flask import Flask, jsonify, request
 from postgrest import APIError
 from supabase import Client, create_client
 from dotenv import load_dotenv
 
-load_dotenv()
+# Resolve the local environment file relative to this module so startup works
+# whether Python is launched from the repository root or from Backend/.
+load_dotenv(Path(__file__).with_name(".env"))
 
 app = Flask(__name__)
 
@@ -55,6 +58,12 @@ def database_error(error):
     return api_error("Database request failed.", 500)
 
 
+def database_unavailable(error):
+    """Return a JSON error when the Supabase service cannot be reached."""
+    app.logger.exception("Supabase service is unavailable: %s", error)
+    return api_error("Database service is unavailable.", 503)
+
+
 @app.get("/")
 def index():
     return jsonify({"service": "events-api", "endpoints": [
@@ -73,6 +82,8 @@ def list_events():
         return jsonify(response_data(response)), 200
     except APIError as error:
         return database_error(error)
+    except Exception as error:
+        return database_unavailable(error)
 
 
 @app.get("/api/events/<event_id>")
@@ -91,6 +102,8 @@ def get_event(event_id):
         return jsonify(event), 200
     except APIError as error:
         return database_error(error)
+    except Exception as error:
+        return database_unavailable(error)
 
 
 @app.post("/api/registrations")
@@ -149,6 +162,8 @@ def create_registration():
         if getattr(error, "code", None) == "23505":
             return api_error("User is already registered for this event.", 409)
         return database_error(error)
+    except Exception as error:
+        return database_unavailable(error)
 
 
 @app.get("/api/me/registrations")
@@ -166,6 +181,8 @@ def my_registrations():
         return jsonify(response_data(response)), 200
     except APIError as error:
         return database_error(error)
+    except Exception as error:
+        return database_unavailable(error)
 
 
 @app.get("/api/events/<event_id>/registrations")
@@ -196,7 +213,13 @@ def event_registrations(event_id):
         return jsonify(response_data(response)), 200
     except APIError as error:
         return database_error(error)
+    except Exception as error:
+        return database_unavailable(error)
 
  
 if __name__ == "__main__":
-    app.run(debug=True)
+    app.run(
+        host=os.environ.get("HOST", "127.0.0.1"),
+        port=int(os.environ.get("PORT", "5000")),
+        debug=os.environ.get("FLASK_DEBUG", "0").lower() in {"1", "true", "yes"},
+    )
